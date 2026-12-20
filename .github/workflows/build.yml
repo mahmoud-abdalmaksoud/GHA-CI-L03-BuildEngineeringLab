@@ -57,6 +57,15 @@ jobs:
           echo "Complete .NET environment:"
           dotnet --info
 
+      - name: Restore NuGet Dependencies
+        run: dotnet restore TicketFlow.sln
+
+      - name: Build Solution
+        run: dotnet build TicketFlow.sln --no-restore
+
+      - name: Run Automated Tests
+        run: dotnet test TicketFlow.sln --no-build --verbosity normal
+
       - name: Inspect Workspace After Checkout
         run: |
           pwd
