@@ -43,6 +43,20 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Verify .NET SDK
+        run: |
+          echo "Selected SDK:"
+          dotnet --version
+          echo "Installed SDKs:"
+          dotnet --list-sdks
+          echo "Complete .NET environment:"
+          dotnet --info
+
       - name: Inspect Workspace After Checkout
         run: |
           pwd
