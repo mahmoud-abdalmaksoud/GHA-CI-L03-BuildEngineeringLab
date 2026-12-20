@@ -14,38 +14,70 @@ permissions:
 
 jobs:
   build:
-    name: Build Environment Initialization
+    name: Build Engineering
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
     steps:
-      - name: Initialize Build Workflow
-        run: echo "Build Engineering CI started"
-
       - name: Display Execution Context
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           echo "Repository: $GITHUB_REPOSITORY"
           echo "Event: $GITHUB_EVENT_NAME"
           echo "Reference: $GITHUB_REF"
           echo "Event SHA: $GITHUB_SHA"
+          echo "PR Head SHA: $PR_HEAD_SHA"
+          echo "PR Base SHA: $PR_BASE_SHA"
           echo "Run ID: $GITHUB_RUN_ID"
-          echo "Run Attempt: $GITHUB_RUN_ATTEMPT"
 
-      - name: Verify Runner Environment
+      - name: Inspect Workspace Before Checkout
         run: |
-          echo "Runner OS: $RUNNER_OS"
-          echo "Runner Architecture: $RUNNER_ARCH"
-          echo "Runner Name: $RUNNER_NAME"
-          uname -a
-
-      - name: Inspect Workspace
-        run: |
-          echo "Current directory:"
           pwd
-          echo "Workspace:"
-          echo "$GITHUB_WORKSPACE"
-          echo "Workspace contents:"
           ls -la
 
-      - name: Complete Initialization
-        run: echo "Build environment initialization completed"
+      - name: Checkout Source Code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Inspect Workspace After Checkout
+        run: |
+          pwd
+          ls -la
+
+      - name: Inspect Git Repository
+        run: |
+          git --version
+          git status --short --branch
+          git branch -a
+          git log -5 --oneline
+          git rev-parse --is-shallow-repository
+          git rev-list --count HEAD
+
+      - name: Verify Source Identity
+        run: |
+          ACTUAL_SHA=$(git rev-parse HEAD)
+          echo "Expected SHA: $GITHUB_SHA"
+          echo "Actual SHA: $ACTUAL_SHA"
+
+          if [ "$ACTUAL_SHA" != "$GITHUB_SHA" ]; then
+            echo "::error::Source revision mismatch"
+            exit 1
+          fi
+
+          echo "Source identity verified successfully"
+
+      - name: Verify Required Source Files
+        run: |
+          test -f TicketFlow.sln
+          test -d src/Catalog.Domain
+          test -d src/Catalog.Application
+          test -d src/Catalog.Api
+          test -d tests/Catalog.Tests
+          echo "Required source files verified"
+
+      - name: Complete Source Checkout
+        run: echo "Source checkout completed successfully"
