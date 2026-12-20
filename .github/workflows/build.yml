@@ -1,261 +1,202 @@
 name: Build Engineering CI
 
 on:
-    push:
-        branches:
-            - main
-    pull_request:
-        branches:
-            - main
-    workflow_dispatch:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
 
 permissions:
-    contents: read
+  contents: read
 
 jobs:
-    build:
-        name: Build Engineering
-        runs-on: ubuntu-latest
-        timeout-minutes: 10
+  build:
+    name: Build Engineering
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
 
-        steps:
-            - name: Display Execution Context
-              env:
-                  PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-                  PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-              run: |
-                  echo "Repository: $GITHUB_REPOSITORY"
-                  echo "Event: $GITHUB_EVENT_NAME"
-                  echo "Reference: $GITHUB_REF"
-                  echo "Event SHA: $GITHUB_SHA"
-                  echo "PR Head SHA: $PR_HEAD_SHA"
-                  echo "PR Base SHA: $PR_BASE_SHA"
-                  echo "Run ID: $GITHUB_RUN_ID"
-
-            - name: Inspect Workspace Before Checkout
-              run: |
-                  pwd
-                  ls -la
-
-            - name: Checkout Source Code
-              uses: actions/checkout@v7
-              with:
-                  fetch-depth: 1
-                  persist-credentials: false
-
-            - name: Setup .NET SDK
-              uses: actions/setup-dotnet@v6
-              with:
-                  global-json-file: global.json
-
-            - name: Verify .NET SDK
-              run: |
-                  echo "Selected SDK:"
-                  dotnet --version
-                  echo "Installed SDKs:"
-                  dotnet --list-sdks
-                  echo "Complete .NET environment:"
-                  dotnet --info
-
-            - name: Restore NuGet Dependencies
-              run: dotnet restore TicketFlow.sln
-
-            - name: Build Solution - Release
-              run: |
-                  dotnet build TicketFlow.sln \
-                    --configuration Release \
-                    --no-restore
-
-            - name: Run Automated Tests - Release
-              run: |
-                  dotnet test TicketFlow.sln \
-                    --configuration Release \
-                    --no-build \
-                    --no-restore \
-                    --verbosity normal
-
-            - name: Publish Application
-              run: |
-                  dotnet publish src/Catalog.Api/Catalog.Api.csproj \
-                    --configuration Release \
-                    --no-build \
-                    --no-restore \
-                    --output artifacts/publish
-
-            - name: Verify Publish Output
-              run: |
-                  echo "Published files:"
-                  ls -lah artifacts/publish
-                  test -f artifacts/publish/Catalog.Api.dll
-                  test -f artifacts/publish/Catalog.Api.deps.json
-                  test -f artifacts/publish/Catalog.Api.runtimeconfig.json
-                  echo "Published application verified"
-
-            - name: Generate Build Metadata
-              env:
-                  CHECKED_OUT_SHA: ${{ github.sha }}
-                  BUILD_CONFIGURATION: Release
-                  TARGET_FRAMEWORK: net10.0
-              run: |
-                  export CHECKED_OUT_SHA="$(git rev-parse HEAD)"
-                  export DOTNET_SDK_VERSION="$(dotnet --version)"
-                  python3 - <<'PY'
-                  import json
-                  import os
-                  from datetime import datetime, timezone
-
-                  metadata = {
-                      "repository": os.environ["GITHUB_REPOSITORY"],
-                      "sourceCommitSha": os.environ["GITHUB_SHA"],
-                      "checkedOutCommitSha": os.environ["CHECKED_OUT_SHA"],
-                      "sourceReference": os.environ["GITHUB_REF"],
-                      "triggerEvent": os.environ["GITHUB_EVENT_NAME"],
-                      "workflowRunId": os.environ["GITHUB_RUN_ID"],
-                      "workflowRunAttempt": os.environ["GITHUB_RUN_ATTEMPT"],
-                      "dotnetSdkVersion": os.environ["DOTNET_SDK_VERSION"],
-                      "buildConfiguration": os.environ["BUILD_CONFIGURATION"],
-                      "targetFramework": os.environ["TARGET_FRAMEWORK"],
-                      "generatedAtUtc": datetime.now(timezone.utc).isoformat()
-                  }
-
-                  os.makedirs("artifacts/publish", exist_ok=True)
-                  with open("artifacts/publish/build-metadata.json", "w") as file:
-                      json.dump(metadata, file, indent=2)
-
-                  print(json.dumps(metadata, indent=2))
-                  PY
-
-            - name: Verify Artifact Source Identity
-              run: |
-                  EXPECTED_SHA="$GITHUB_SHA"
-                  ACTUAL_SHA="$(git rev-parse HEAD)"
-                  METADATA_SHA="$(python3 -c "import json; print(json.load(open('artifacts/publish/build-metadata.json'))['sourceCommitSha'])")"
-                  CHECKED_OUT_SHA="$(python3 -c "import json; print(json.load(open('artifacts/publish/build-metadata.json'))['checkedOutCommitSha'])")"
-
-                  echo "Expected SHA: $EXPECTED_SHA"
-                  echo "Actual SHA: $ACTUAL_SHA"
-                  echo "Metadata SHA: $METADATA_SHA"
-                  echo "Checked-out SHA: $CHECKED_OUT_SHA"
-
-                  test "$EXPECTED_SHA" = "$ACTUAL_SHA"
-                  test "$ACTUAL_SHA" = "$METADATA_SHA"
-                  test "$ACTUAL_SHA" = "$CHECKED_OUT_SHA"
-
-                  echo "Artifact source identity verified"
-
-            - name: Generate SHA256 Checksums
-              run: |
-                  cd artifacts/publish
-                  find . -type f ! -name 'SHA256SUMS.txt' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
-                  echo "Generated checksums:"
-                  cat SHA256SUMS.txt
-
-            - name: Verify SHA256 Checksums
-              run: |
-                  cd artifacts/publish
-                  sha256sum -c SHA256SUMS.txt
-                  echo "All artifact checksums verified successfully"
-
-            - name: Upload Deployment Artifact
-              uses: actions/upload-artifact@v7
-              with:
-                  name: catalog-api-${{ github.sha }}
-                  path: artifacts/publish/
-                  if-no-files-found: error
-                  retention-days: 14
-                  compression-level: 6
-
-            - name: Inspect Workspace After Checkout
-              run: |
-                  pwd
-                  ls -la
-
-            - name: Inspect Git Repository
-              run: |
-                  git --version
-                  git status --short --branch
-                  git branch -a
-                  git log -5 --oneline
-                  git rev-parse --is-shallow-repository
-                  git rev-list --count HEAD
-
-            - name: Verify Source Identity
-              run: |
-                  ACTUAL_SHA=$(git rev-parse HEAD)
-                  echo "Expected SHA: $GITHUB_SHA"
-                  echo "Actual SHA: $ACTUAL_SHA"
-
-                  if [ "$ACTUAL_SHA" != "$GITHUB_SHA" ]; then
-                    echo "::error::Source revision mismatch"
-                    exit 1
-                  fi
-
-                  echo "Source identity verified successfully"
-
-            - name: Verify Required Source Files
-              run: |
-                  test -f TicketFlow.sln
-                  test -d src/Catalog.Domain
-                  test -d src/Catalog.Application
-                  test -d src/Catalog.Api
-                  test -d tests/Catalog.Tests
-                  echo "Required source files verified"
-
-            - name: Complete Source Checkout
-              run: echo "Source checkout completed successfully"
-            - name: Generate Build Metadata
-              env:
-                  CHECKED_OUT_SHA: ${{ github.sha }}
-                  BUILD_CONFIGURATION: Release
-                  TARGET_FRAMEWORK: net10.0
-              run: |
-                  export CHECKED_OUT_SHA="$(git rev-parse HEAD)"
-                  export DOTNET_SDK_VERSION="$(dotnet --version)"
-
-                  python3 - <<'PY'
-                  import json
-                  import os
-                  from datetime import datetime, timezone
-
-                  metadata = {
-                      "repository": os.environ["GITHUB_REPOSITORY"],
-                      "sourceCommitSha": os.environ["GITHUB_SHA"],
-                      "checkedOutCommitSha": os.environ["CHECKED_OUT_SHA"],
-                      "sourceReference": os.environ["GITHUB_REF"],
-                      "triggerEvent": os.environ["GITHUB_EVENT_NAME"],
-                      "workflowRunId": os.environ["GITHUB_RUN_ID"],
-                      "workflowRunAttempt": os.environ["GITHUB_RUN_ATTEMPT"],
-                      "dotnetSdkVersion": os.environ["DOTNET_SDK_VERSION"],
-                      "buildConfiguration": os.environ["BUILD_CONFIGURATION"],
-                      "targetFramework": os.environ["TARGET_FRAMEWORK"],
-                      "generatedAtUtc": datetime.now(timezone.utc).isoformat()
-                  }
-
-                  os.makedirs("artifacts/publish", exist_ok=True)
-
-                  with open("artifacts/publish/build-metadata.json", "w") as file:
-                      json.dump(metadata, file, indent=2)
-
-                  print(json.dumps(metadata, indent=2))
-                  PY
-                        - name: Verify Artifact Source Identity
+    steps:
+      - name: Display Execution Context
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-            EXPECTED_SHA="$GITHUB_SHA"
-            ACTUAL_SHA="$(git rev-parse HEAD)"
+          echo "Repository: $GITHUB_REPOSITORY"
+          echo "Event: $GITHUB_EVENT_NAME"
+          echo "Reference: $GITHUB_REF"
+          echo "Event SHA: $GITHUB_SHA"
+          echo "PR Head SHA: $PR_HEAD_SHA"
+          echo "PR Base SHA: $PR_BASE_SHA"
+          echo "Run ID: $GITHUB_RUN_ID"
 
-            METADATA_SHA="$(python3 -c \
-              "import json; print(json.load(open('artifacts/publish/build-metadata.json'))['sourceCommitSha'])")"
+      - name: Inspect Workspace Before Checkout
+        run: |
+          pwd
+          ls -la
 
-            CHECKED_OUT_SHA="$(python3 -c \
-              "import json; print(json.load(open('artifacts/publish/build-metadata.json'))['checkedOutCommitSha'])")"
+      - name: Checkout Source Code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
 
-            echo "Expected SHA: $EXPECTED_SHA"
-            echo "Actual SHA: $ACTUAL_SHA"
-            echo "Metadata SHA: $METADATA_SHA"
-            echo "Checked-out SHA: $CHECKED_OUT_SHA"
+      - name: Inspect Workspace After Checkout
+        run: |
+          pwd
+          ls -la
 
-            test "$EXPECTED_SHA" = "$ACTUAL_SHA"
-            test "$ACTUAL_SHA" = "$METADATA_SHA"
-            test "$ACTUAL_SHA" = "$CHECKED_OUT_SHA"
+      - name: Inspect Git Repository
+        run: |
+          git --version
+          git status --short --branch
+          git branch -a
+          git log -5 --oneline
+          git rev-parse --is-shallow-repository
+          git rev-list --count HEAD
 
-            echo "Artifact source identity verified"
+      - name: Verify Source Identity
+        run: |
+          ACTUAL_SHA=$(git rev-parse HEAD)
+          echo "Expected SHA: $GITHUB_SHA"
+          echo "Actual SHA: $ACTUAL_SHA"
+
+          if [ "$ACTUAL_SHA" != "$GITHUB_SHA" ]; then
+            echo "::error::Source revision mismatch"
+            exit 1
+          fi
+
+          echo "Source identity verified successfully"
+
+      - name: Verify Required Source Files
+        run: |
+          test -f TicketFlow.sln
+          test -d src/Catalog.Domain
+          test -d src/Catalog.Application
+          test -d src/Catalog.Api
+          test -d tests/Catalog.Tests
+          echo "Required source files verified"
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Verify .NET SDK
+        run: |
+          echo "Selected SDK:"
+          dotnet --version
+          echo "Installed SDKs:"
+          dotnet --list-sdks
+          echo "Complete .NET environment:"
+          dotnet --info
+
+      - name: Restore NuGet Dependencies
+        run: dotnet restore TicketFlow.sln
+
+      - name: Build Solution - Release
+        run: |
+          dotnet build TicketFlow.sln \
+            --configuration Release \
+            --no-restore
+
+      - name: Run Automated Tests - Release
+        run: |
+          dotnet test TicketFlow.sln \
+            --configuration Release \
+            --no-build \
+            --no-restore \
+            --verbosity normal
+
+      - name: Publish Application
+        run: |
+          dotnet publish src/Catalog.Api/Catalog.Api.csproj \
+            --configuration Release \
+            --no-build \
+            --no-restore \
+            --output artifacts/publish
+
+      - name: Verify Publish Output
+        run: |
+          echo "Published files:"
+          ls -lah artifacts/publish
+          test -f artifacts/publish/Catalog.Api.dll
+          test -f artifacts/publish/Catalog.Api.deps.json
+          test -f artifacts/publish/Catalog.Api.runtimeconfig.json
+          echo "Published application verified"
+
+      - name: Generate Build Metadata
+        env:
+          CHECKED_OUT_SHA: ${{ github.sha }}
+          BUILD_CONFIGURATION: Release
+          TARGET_FRAMEWORK: net10.0
+        run: |
+          export CHECKED_OUT_SHA="$(git rev-parse HEAD)"
+          export DOTNET_SDK_VERSION="$(dotnet --version)"
+          python3 - <<'PY'
+          import json
+          import os
+          from datetime import datetime, timezone
+
+          metadata = {
+              "repository": os.environ["GITHUB_REPOSITORY"],
+              "sourceCommitSha": os.environ["GITHUB_SHA"],
+              "checkedOutCommitSha": os.environ["CHECKED_OUT_SHA"],
+              "sourceReference": os.environ["GITHUB_REF"],
+              "triggerEvent": os.environ["GITHUB_EVENT_NAME"],
+              "workflowRunId": os.environ["GITHUB_RUN_ID"],
+              "workflowRunAttempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "dotnetSdkVersion": os.environ["DOTNET_SDK_VERSION"],
+              "buildConfiguration": os.environ["BUILD_CONFIGURATION"],
+              "targetFramework": os.environ["TARGET_FRAMEWORK"],
+              "generatedAtUtc": datetime.now(timezone.utc).isoformat()
+          }
+
+          os.makedirs("artifacts/publish", exist_ok=True)
+          with open("artifacts/publish/build-metadata.json", "w") as file:
+              json.dump(metadata, file, indent=2)
+
+          print(json.dumps(metadata, indent=2))
+          PY
+
+      - name: Verify Artifact Source Identity
+        run: |
+          EXPECTED_SHA="$GITHUB_SHA"
+          ACTUAL_SHA="$(git rev-parse HEAD)"
+          METADATA_SHA="$(python3 -c "import json; print(json.load(open('artifacts/publish/build-metadata.json'))['sourceCommitSha'])")"
+          CHECKED_OUT_SHA="$(python3 -c "import json; print(json.load(open('artifacts/publish/build-metadata.json'))['checkedOutCommitSha'])")"
+
+          echo "Expected SHA: $EXPECTED_SHA"
+          echo "Actual SHA: $ACTUAL_SHA"
+          echo "Metadata SHA: $METADATA_SHA"
+          echo "Checked-out SHA: $CHECKED_OUT_SHA"
+
+          test "$EXPECTED_SHA" = "$ACTUAL_SHA"
+          test "$ACTUAL_SHA" = "$METADATA_SHA"
+          test "$ACTUAL_SHA" = "$CHECKED_OUT_SHA"
+
+          echo "Artifact source identity verified"
+
+      - name: Generate SHA256 Checksums
+        run: |
+          cd artifacts/publish
+          find . -type f ! -name 'SHA256SUMS.txt' -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+          echo "Generated checksums:"
+          cat SHA256SUMS.txt
+
+      - name: Verify SHA256 Checksums
+        run: |
+          cd artifacts/publish
+          sha256sum -c SHA256SUMS.txt
+          echo "All artifact checksums verified successfully"
+
+      - name: Upload Deployment Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: catalog-api-${{ github.sha }}
+          path: artifacts/publish/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 6
